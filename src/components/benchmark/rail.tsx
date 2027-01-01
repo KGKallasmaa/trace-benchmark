@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { PanelLeft, PanelLeftOpen, ChevronUp, CalendarDays, X, House, ChartNoAxesColumn, ArrowLeftRight, Shapes, Timer, FileCheck2, DollarSign, CircleAlert, Globe, History, Database, FlaskConical, Code2, CircleHelp, Quote, type LucideIcon } from "lucide-react";
+import { PanelLeft, PanelLeftOpen, ChevronUp, CalendarDays, X, House, ChartNoAxesColumn, ArrowLeftRight, Shapes, Timer, FileCheck2, DollarSign, CircleAlert, GitCompareArrows, Globe, History, Database, FlaskConical, Code2, CircleHelp, Quote, type LucideIcon } from "lucide-react";
 import { ContextMark } from "@/components/trace/provider-logo";
 import { ThemeToggle } from "@/components/trace/theme-toggle";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip";
@@ -11,6 +11,7 @@ export type RailSection = { id: string; label: string; group?: string; icon: Luc
 export const sections: RailSection[] = [
   { id: "overview", label: "Overview", group: "Results", icon: House },
   { id: "useful-content", label: "Leaderboard", icon: ChartNoAxesColumn },
+  { id: "changes", label: "What changed", icon: GitCompareArrows },
   { id: "head-to-head", label: "Head-to-head", icon: ArrowLeftRight },
   { id: "categories", label: "Categories", icon: Shapes },
   { id: "latency", label: "Latency", icon: Timer },

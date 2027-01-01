@@ -2,6 +2,7 @@
 //   npx tsx tests/analysis.test.ts
 import assert from "node:assert/strict";
 import { mcnemarP, pairwise, places, categoryResults, latency, failures, funnel, cost, findings, sites, failureDetail, failureSignal, withinBudget, latencyByCategory, fallbacks, clustered } from "../src/lib/benchmark/analysis";
+import { baselines, changeFindings, compareSamples, pickBaseline, timeline } from "../src/lib/benchmark/changes";
 import { normalizePages, scorePages, type BenchmarkPage, type PageOutcome } from "../src/lib/benchmark/combined";
 import { failureReason, hostOf, providerFailed, redirected } from "../src/lib/benchmark/outcomes";
 import { categories } from "../src/lib/benchmark/types";
@@ -174,5 +175,83 @@ const restored = normalizePages([{ id: "p", url: "https://example.org", category
 assert.deepEqual(restored[0].results.context, { state: "done", error: null, success: null });
 assert.equal(restored[0].day, "2026-11-07");
 checks.push("Compact page data is restored before any statistic is computed");
+
+// Comparing samples. Each sample has 20 sites with 10 pages per category; `read` decides each result.
+type Read = (provider: string, site: number, page: number, category: string) => boolean;
+const sampleOf = (day: string, read: Read, cats: string[] = ids8): BenchmarkPage[] =>
+  cats.flatMap((category) =>
+    Array.from({ length: 200 }, (_, i) => {
+      const site = Math.floor(i / 10), page = i % 10;
+      return {
+        id: `${day}-${category}-${i}`, url: `https://site${site}.${category}.example/${day}/${page}`, category,
+        source: "daily", day, protocol: "scraping-bench-v6",
+        results: Object.fromEntries(ids.map((id) => {
+          const success = read(id, site, page, category);
+          return [id, { state: "done", success, error: success ? null : "REQUEST_TIMEOUT", ms: success ? 1000 : 30_000 }];
+        })),
+      } as BenchmarkPage;
+    }),
+  );
+const steady: Read = (_, site, page) => (site + page) % 10 !== 0;
+const change = (c: ReturnType<typeof compareSamples>, id: string) => c.providers.find((p) => p.id === id)!;
+const label = (id: string) => id;
+{
+  const same = compareSamples(sampleOf("2026-12-04", steady), sampleOf("2026-12-11", steady));
+  assert.ok(same.providers.every((p) => p.cause === "flat" && Math.abs(p.score.delta) < 1e-9));
+  assert.match(changeFindings(same, label)[0].lead, /^No clear change/);
+
+  // One provider starts timing out everywhere: the change is its own, and timeouts explain it.
+  const outage = compareSamples(sampleOf("2026-12-04", steady), sampleOf("2026-12-11", (id, s, p) => steady(id, s, p, "") && !(id === "keenable" && p < 3)));
+  const k = change(outage, "keenable");
+  assert.equal(k.cause, "provider");
+  assert.equal(k.score.direction, "down");
+  assert.ok(Math.abs(k.sameSites + k.mix - k.score.delta) < 1e-9 && Math.abs(k.mix) < 1e-9);
+  assert.ok(Math.abs(k.sites.reduce((sum, x) => sum + x.impact, 0) - k.sameSites) < 1e-9);
+  assert.ok(k.reasons.find((r) => r.id === "timeout")!.delta > 0.2);
+  assert.ok(["context", "exa", "firecrawl"].every((id) => change(outage, id).cause === "flat"));
+  assert.match(changeFindings(outage, label)[0].lead, /^Keenable fell/);
+
+  // Everyone falls together: the sample got harder, no provider got worse.
+  const harder = compareSamples(sampleOf("2026-12-04", steady), sampleOf("2026-12-11", (id, s, p) => steady(id, s, p, "") && p >= 3));
+  assert.ok(harder.providers.every((p) => p.cause === "sample" && p.score.direction === "down" && Math.abs(p.field!.delta) < 1e-9));
+
+  // Losing one site is reported even though the overall score stays within noise.
+  const lost = compareSamples(sampleOf("2026-12-04", steady), sampleOf("2026-12-11", (id, s, p, c) => steady(id, s, p, c) && !(id === "exa" && s === 7 && c === "news")));
+  assert.equal(change(lost, "exa").cause, "flat");
+  assert.ok(changeFindings(lost, label).some((f) => f.lead === "Exa now misses most pages on site7.news.example."));
+
+  // Different sites each time: the whole change is attributed to the mix of sites.
+  const moved = sampleOf("2026-12-11", (_, s) => s > 4).map((p) => ({ ...p, url: p.url.replace("site", "other") }));
+  const mix = change(compareSamples(sampleOf("2026-12-04", () => true), moved), "exa");
+  assert.equal(mix.sameSites, 0);
+  assert.ok(Math.abs(mix.mix + 0.25) < 1e-9);
+
+  // Pending providers are withheld, and categories in only one sample are skipped.
+  const partial = sampleOf("2026-12-11", steady);
+  partial[0].results.exa = { state: "queued", success: null, error: null };
+  const c = compareSamples(sampleOf("2026-12-04", steady, [...ids8, "other"]), partial);
+  assert.deepEqual(c.incomplete, ["exa"]);
+  assert.deepEqual(c.skippedCategories, ["other"]);
+  assert.equal(change(c, "exa"), undefined);
+}
+checks.push("Sample comparisons separate provider changes, harder samples, lost sites, and site mix");
+
+{
+  const summary = (day: string, protocol = "scraping-bench-v6", status = "completed", rate = 0.9) => ({
+    id: day, day, protocol, status, pages: 10, target: 10, finishedAt: null, categories: {},
+    providers: ids.map((id) => ({ id, total: 10, useful: 9, failed: 1, unknown: 0, pending: 0, rate: id === "keenable" ? rate : 0.8, p50: 1, p95: 2, rateLimited: 0,
+      categories: { news: { total: 10, useful: 9, unknown: 0, completed: 10 } } })),
+  });
+  const history = [summary("2026-12-25", undefined, "collecting"), summary("2026-12-18"), summary("2026-12-11"), summary("2026-12-04", "scraping-bench-v5")];
+  assert.deepEqual(baselines(history, history[0]).map((r) => r.id), ["2026-12-18", "2026-12-11"]);
+  assert.equal(pickBaseline(history, history[0], "previous")?.id, "2026-12-18");
+  assert.equal(pickBaseline(history, history[0], "2026-12-11")?.id, "2026-12-11");
+  assert.equal(pickBaseline(history, history[0], "2026-12-04")?.id, "2026-12-18", "another protocol is never a baseline");
+  assert.equal(pickBaseline(history, history[3]), null);
+  const points = timeline(history, "keenable", "scraping-bench-v6");
+  assert.deepEqual(points.map((p) => p.run.id), ["2026-12-11", "2026-12-18"]);
+  assert.ok(Math.abs(points[0].field! - 0.1) < 1e-9);
+}
+checks.push("Baselines and timelines use earlier completed samples under the same scoring rule");
 
 console.log(JSON.stringify({ ok: true, checks }, null, 2));

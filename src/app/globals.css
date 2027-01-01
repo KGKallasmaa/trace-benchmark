@@ -3025,3 +3025,32 @@ body:has(.bench-page)::after {
 .bench-frame .bench-failure-signals thead th {
   text-align: left;
 }
+
+/* Changes between samples. Color marks only changes beyond noise; the sign carries the meaning. */
+.bench-delta {
+  color: var(--ds-color-text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.bench-delta[data-direction="up"] {
+  color: var(--ds-color-status-success);
+}
+.bench-delta[data-direction="down"] {
+  color: var(--ds-color-status-danger);
+}
+.bench-delta small {
+  color: var(--ds-color-text-muted);
+  font-size: var(--ds-text-caption);
+}
+.bench-change-detail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-8);
+}
+@media (max-width: 580px) {
+  .bench-frame .bench-change-table td,
+  .bench-frame .bench-change-table td:last-child {
+    grid-column: 1/-1;
+    justify-content: space-between;
+  }
+}

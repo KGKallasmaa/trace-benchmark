@@ -68,6 +68,17 @@ Pages from one site tend to succeed or fail together; sites contribute up to 375
 
 The API retains names such as `useful` for compatibility. Interpret those fields using the run's `protocol`.
 
+## Comparing samples
+
+Every sample uses different pages, so the paired tests above do not apply between samples. The report compares a sample with an earlier completed one under the same protocol, using only categories present in both. A provider with pending results in either sample is withheld.
+
+- **Change:** the difference between the two category-weighted scores. Its 95% interval combines both samples' variances, clustering pages by hostname as above and never falling below the independent-pages variance. A change inside the interval is reported as no clear change. Category cells use 99% intervals because up to 36 are shown together; this is not a formal family-wide correction.
+- **Against the other providers:** on each page, a provider's result minus the average of the other providers' results, compared across samples in the same way. If a provider's score changed but this did not, the report says it moved with the field: the sample is the likelier cause. One provider's large move also shifts this measure for the rest.
+- **Same sites and site mix:** within each category, a site in both samples contributes its rate change times its average share of pages. The sum is the same-site part; the remainder comes from sites that entered, left, or changed share.
+- **Lost sites:** a site with at least five pages in both samples is named when its success rate fell by at least 50 points to 25% or less, even if the overall score is steady. This is a threshold, not a significance test.
+
+These comparisons show where a change happened, not why. They cannot separate a provider's own change from a site's new blocking or a temporary outage.
+
 ## Latency, quality, and cost
 
 Latency percentiles cover individual retrieval requests, with successful-only percentiles also available. Excluded account-limit responses, interrupted requests, and observed cached responses do not contribute to the latency distribution. Retrieval latency is distinct from total collection time.

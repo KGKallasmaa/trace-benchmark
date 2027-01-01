@@ -630,7 +630,7 @@ export function list(items: string[]) {
 }
 
 /** Category names in running text: lowercase, except proper nouns such as Wikipedia. */
-const phrase = (label: string) =>
+export const phrase = (label: string) =>
   label.replace(/&/g, "and").replace(/^(\w)(\w*)/, (_, first: string, rest: string) => (label.startsWith("Wikipedia") ? first : first.toLowerCase()) + rest);
 export type Finding = { lead: string; detail: string };
 export function findings(input: {
