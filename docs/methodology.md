@@ -79,6 +79,10 @@ Every sample uses different pages, so the paired tests above do not apply betwee
 
 These comparisons show where a change happened, not why. They cannot separate a provider's own change from a site's new blocking or a temporary outage.
 
+## Lost points by site
+
+“What to fix” splits everything a provider lost in one sample by site. Categories have equal weight, so each failed page costs 1 / (pages in its category × number of categories), and the costs add up to 100% minus the provider's score once its results are complete. Pending results and account-limit rejections are left out. A page counts as readable when at least one other provider read it in the same sample; that shows it was reachable, not that the same fix applies. A site is “new” when its rate fell by 50 points or more since the compared sample, and “ongoing” when at least a quarter of its pages were missed in both. Both labels need five pages in each sample.
+
 ## Latency, quality, and cost
 
 Latency percentiles cover individual retrieval requests, with successful-only percentiles also available. Excluded account-limit responses, interrupted requests, and observed cached responses do not contribute to the latency distribution. Retrieval latency is distinct from total collection time.

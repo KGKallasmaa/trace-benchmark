@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { createServer } from "node:http";
+import { readFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 
 // Failures: the comparison is missing from server HTML; a stale comparison stays on screen after
@@ -57,6 +58,24 @@ try {
   await page.goto(base);
   const section = page.locator("#changes");
   await section.getByText("Keenable fell 30.0 points").waitFor();
+  const bars = section.getByRole("table", { name: /^Score change since/ });
+  assert.equal(await bars.locator(".is-dot.is-called").count(), 1);
+  assert.match(await bars.getByRole("row").filter({ hasText: "Keenable" }).innerText(), /−30\.0[\s\S]*Declined/);
+  assert.equal(await section.locator(".bench-heat-cell.is-called").count(), 8);
+  await section.getByRole("tab", { name: "Table" }).first().click();
+  await section.getByRole("columnheader", { name: "vs. others" }).waitFor();
+  checks.push("The charts mark only real changes, and the table is one click away");
+
+  const fixes = page.locator("#fixes");
+  // Keenable misses 4 of 10 pages on every site; the others read 3 of those 4.
+  assert.match((await fixes.locator(".bench-fix-summary").innerText()).replace(/\s+/g, " "), /40\.0 points lost, on 320 pages 30\.0 on pages another provider read 10\.0 on pages nobody else read/);
+  await fixes.locator("summary").first().click();
+  assert.equal(await fixes.locator("details[open] li a").count(), 4);
+  const [file] = await Promise.all([page.waitForEvent("download"), fixes.getByRole("button", { name: "Failed pages as CSV" }).click()]);
+  assert.equal(file.suggestedFilename(), "trace-keenable-failures-2026-12-25.csv");
+  assert.equal(readFileSync(await file.path(), "utf8").trim().split("\n").length, 321);
+  checks.push("What to fix ranks lost points by site, lists failing pages, and exports all of them");
+
   await section.getByRole("button", { name: "Compare with sample" }).or(section.getByRole("combobox", { name: "Compare with sample" })).first().click();
   assert.deepEqual((await page.getByRole("option").allInnerTexts()).map((t) => t.slice(0, 10)), ["2026-12-18", "2026-12-11"]);
   await page.getByRole("option", { name: /2026-12-11/ }).click();

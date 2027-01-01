@@ -334,6 +334,25 @@ export function timeline(history: RunSummary[], provider: ProviderId, protocol: 
     });
 }
 
+/** Pages read and tested per site and provider in the baseline sample. */
+export type SiteBaseline = Record<string, Partial<Record<ProviderId, [read: number, pages: number]>>>;
+function siteBaseline(before: BenchmarkPage[], after: BenchmarkPage[]): SiteBaseline {
+  const current = new Set(after.map((p) => hostOf(p.url)));
+  const out: SiteBaseline = {};
+  for (const page of before) {
+    const host = hostOf(page.url);
+    if (!current.has(host)) continue;
+    for (const id of ids) {
+      const v = success(page.results[id]);
+      if (v == null) continue;
+      const tally = ((out[host] ??= {})[id] ??= [0, 0]);
+      tally[0] += v;
+      tally[1]++;
+    }
+  }
+  return out;
+}
+
 export type ChangeFilters = { source: string; category: string };
 export type ChangesReport = {
   run: { id: string; day: string };
@@ -342,6 +361,8 @@ export type ChangesReport = {
   findings: Finding[];
   /** Each provider lists its sites with the most impact, at most SITE_LIMIT. */
   comparison: Comparison;
+  /** Sites in both samples, as they were read in the baseline. */
+  siteBaseline: SiteBaseline;
 };
 const SITE_LIMIT = 20;
 /** Builds the published comparison: findings use every site, and the payload keeps the largest. */
@@ -359,6 +380,7 @@ export function changesReport(
     baseline: { id: baseline.id, day: baseline.day },
     filters,
     findings: changeFindings(comparison, categoryName),
+    siteBaseline: siteBaseline(before, after),
     comparison: {
       ...comparison,
       providers: comparison.providers.map((p) => ({ ...p, sites: notableSites(p).slice(0, SITE_LIMIT) })),

@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { mcnemarP, pairwise, places, categoryResults, latency, failures, funnel, cost, findings, sites, failureDetail, failureSignal, withinBudget, latencyByCategory, fallbacks, clustered } from "../src/lib/benchmark/analysis";
 import { baselines, changeFindings, compareSamples, pickBaseline, timeline } from "../src/lib/benchmark/changes";
+import { fixesCsv, fixList } from "../src/lib/benchmark/fixes";
 import { normalizePages, scorePages, type BenchmarkPage, type PageOutcome } from "../src/lib/benchmark/combined";
 import { failureReason, hostOf, providerFailed, redirected } from "../src/lib/benchmark/outcomes";
 import { categories } from "../src/lib/benchmark/types";
@@ -235,6 +236,28 @@ const label = (id: string) => id;
   assert.equal(change(c, "exa"), undefined);
 }
 checks.push("Sample comparisons separate provider changes, harder samples, lost sites, and site mix");
+
+// What to fix: lost points add up to 1 minus the score; pending and account-limited results are not failures.
+{
+  const ok: PageOutcome = { success: true, state: "done", error: null }, bad: PageOutcome = { success: false, state: "done", error: "HTTP_502" };
+  const at = (url: string, category: string, keenable: PageOutcome, exa: PageOutcome): BenchmarkPage =>
+    ({ id: url, url, category, source: "daily", day: "2026-12-25", protocol: "scraping-bench-v6", results: { keenable, exa } });
+  const a = [0, 1, 2, 3, 4, 5].map((i) => at(`https://a.com/${i}`, "news", bad, i < 4 ? ok : bad));
+  const rest = [0, 1, 2, 3].map((i) => at(`https://b.com/${i}`, "news", ok, ok));
+  const jobs = [at("https://c.com/1", "jobs", bad, bad), at("https://c.com/2", "jobs", ok, ok)];
+  const ignored = [at("https://d.com/1", "jobs", { success: null, state: "pending", error: null }, ok), at("https://d.com/2", "jobs", { success: false, state: "done", error: "HTTP_429" }, ok)];
+  const list = fixList([...a, ...rest, ...jobs, ...ignored], "keenable", { "a.com": { keenable: [9, 10] }, "c.com": { keenable: [0, 9] } });
+  const near = (x: number, y: number) => assert.ok(Math.abs(x - y) < 1e-9, `${x} vs ${y}`);
+  const score = scorePages([...a, ...rest, ...jobs], ["news", "jobs"]).find((r) => r.id === "keenable")!.rate!;
+  near(list.lost, 1 - score);
+  near(list.recoverable, 0.2);
+  assert.deepEqual(list.sites.map((s) => [s.host, s.status]), [["a.com", "new"], ["c.com", null]]);
+  assert.equal(list.sites[0].others.find((o) => o.id === "exa")!.read, 4);
+  assert.deepEqual(list.sites[0].failed.map((f) => f.readBy.length), [1, 1, 1, 1, 0, 0]);
+  assert.equal(fixList(a, "keenable", { "a.com": { keenable: [3, 10] } }).sites[0].status, "ongoing");
+  assert.equal(fixesCsv(list).trim().split("\n").length, 8);
+}
+checks.push("Lost points by site add up to the score and leave out pending and account-limited results");
 
 {
   const summary = (day: string, protocol = "scraping-bench-v6", status = "completed", rate = 0.9) => ({

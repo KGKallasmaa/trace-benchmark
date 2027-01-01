@@ -73,6 +73,7 @@ A Vercel Cron trigger runs every Friday at 00:15 UTC (`15 0 * * 5`) and starts o
 - **Cost:** published provider prices are divided by the observed success rate. Pricing dates, billing assumptions, and exclusions are visible in the report.
 - **Failures:** timeouts, provider errors, block screens, missing content, unresolved judgments, and account limits are distinguished. Failed pages are also split by whether another provider read them, with raw error codes and the sites behind them.
 - **What changed:** each sample is compared with an earlier one under the same scoring rule. Changes are called only beyond site-clustered noise, checked against the other providers, and traced to failure reasons, categories, and sites.
+- **What to fix:** every point a provider lost, split by site, with the pages another provider could read, whether the problem is new or ongoing, and the failing URLs as a CSV.
 - **Sites:** success and median latency per site show where providers differ. A site-clustered interval accounts for pages from one site passing or failing together.
 
 The [full methodology](docs/methodology.md) documents the prompts, cache checks, deadlines, denominator rules, legacy samples, and limitations.

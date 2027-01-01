@@ -1,7 +1,7 @@
 "use client";
 
 // What changed since an earlier sample, and one provider followed across samples.
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 import type { ProviderId } from "@/lib/benchmark/analysis";
@@ -107,6 +107,92 @@ export function CategoryChangeTable({ changes, order }: { changes: ChangesReport
         ],
       }))}
     />
+  );
+}
+
+/** Each provider's score change as a dot on its 95% interval. Solid means the change is called. */
+export function ChangePlot({ changes, order }: { changes: ChangesReport; order: ProviderId[] }) {
+  const rows = order.map((id) => ({ id, c: changes.comparison.providers.find((p) => p.id === id) }));
+  const reach = Math.max(0.05, ...rows.map(({ c }) => (c ? Math.abs(c.score.delta) + c.score.ci : 0)));
+  const step = reach <= 0.1 ? 0.05 : reach <= 0.3 ? 0.1 : 0.25;
+  const max = Math.ceil(reach / step) * step;
+  const x = (v: number) => `${((v + max) / (2 * max)) * 100}%`;
+  const ticks = Array.from({ length: Math.round((2 * max) / step) + 1 }, (_, i) => Math.round((i * step - max) * 100) / 100);
+  return (
+    <div className="bench-change-plot" role="table" aria-label={`Score change since ${changes.baseline.day}, in points`}>
+      {rows.map(({ id, c }) => {
+        const called = c != null && c.score.direction !== "flat";
+        return (
+          <div role="row" className="bench-change-row" key={id}>
+            <span role="rowheader"><Name id={id} /></span>
+            <span
+              role="cell"
+              className="bench-change-track"
+              style={{ color: providers.find((p) => p.id === id)?.color }}
+              title={c ? `${providerName(id)}: ${signedPoints(c.score.delta)} points, 95% interval ${signedPoints(c.score.delta - c.score.ci)} to ${signedPoints(c.score.delta + c.score.ci)}` : undefined}
+            >
+              {ticks.map((t) => <i key={t} className={cn("is-grid", t === 0 && "is-zero")} style={{ left: x(t) }} />)}
+              {c && (
+                <>
+                  <i className="is-range" style={{ left: x(c.score.delta - c.score.ci), width: `${(c.score.ci / max) * 100}%` }} />
+                  <i className={cn("is-dot", called && "is-called")} style={{ left: x(c.score.delta) }} />
+                </>
+              )}
+              <span className="sr-only">{c ? `95% interval plus or minus ${(c.score.ci * 100).toFixed(1)}` : "Results pending"}</span>
+            </span>
+            <span role="cell" className="bench-change-value">
+              <strong>{c ? signedPoints(c.score.delta) : "—"}</strong>
+              <small>{c ? `${percent(c.score.before)} → ${percent(c.score.after)}` : "Results pending"}</small>
+            </span>
+            <span role="cell" className="bench-change-verdict">
+              {c && <span className={cn("bench-chip", c.cause === "provider" && "is-called")}>{verdicts[c.cause](c)}</span>}
+            </span>
+          </div>
+        );
+      })}
+      <div className="bench-change-row is-axis" aria-hidden="true">
+        <span />
+        <span className="bench-change-track">
+          {ticks.map((t) => <span key={t} style={{ left: x(t) }}>{t === 0 ? "0" : `${t > 0 ? "+" : "−"}${Math.abs(Math.round(t * 100))}`}</span>)}
+        </span>
+      </div>
+    </div>
+  );
+}
+
+/** Shade for a called change: blue for gains, red for losses, deeper for larger, full at 25 points. */
+const shade = (shift: Shift) =>
+  shift.direction === "flat"
+    ? undefined
+    : `color-mix(in srgb, var(${shift.direction === "up" ? "--ds-color-brand" : "--ds-color-status-danger"}) ${Math.round(14 + Math.min(1, Math.abs(shift.delta) / 0.25) * 34)}%, transparent)`;
+/** Category by provider grid. Only changes beyond noise are shaded, so quiet weeks look quiet. */
+export function CategoryChangeGrid({ changes, order }: { changes: ChangesReport; order: ProviderId[] }) {
+  return (
+    <div className="bench-heat" role="table" aria-label={`Change by category since ${changes.baseline.day}, in points`}>
+      <div role="row" className="bench-heat-row is-head" style={{ "--heat-columns": order.length } as CSSProperties}>
+        <span role="columnheader">Category</span>
+        {order.map((id) => <span role="columnheader" key={id}>{providerName(id)}</span>)}
+      </div>
+      {changes.comparison.categories.map((c) => (
+        <div role="row" className="bench-heat-row" key={c.id} style={{ "--heat-columns": order.length } as CSSProperties}>
+          <span role="rowheader">{categoryName(c.id)}</span>
+          {order.map((id) => {
+            const shift = c.providers[id];
+            return (
+              <span
+                role="cell"
+                key={id}
+                className={cn("bench-heat-cell", shift && shift.direction !== "flat" && "is-called")}
+                style={shift ? { backgroundColor: shade(shift) } : undefined}
+                title={shift ? `${providerName(id)}, ${categoryName(c.id)}: ${percent(shift.before)} to ${percent(shift.after)}` : undefined}
+              >
+                {shift ? signedPoints(shift.delta) : "—"}
+              </span>
+            );
+          })}
+        </div>
+      ))}
+    </div>
   );
 }
 

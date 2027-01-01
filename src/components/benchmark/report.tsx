@@ -37,7 +37,8 @@ import {
 } from "./charts";
 import { Trend, historyResult, scoringLabel } from "./history";
 import { dailyExamples } from "./sources";
-import { CategoryChangeTable, ChangeFindings, ChangeTable, ProviderChangeDetail, ProviderTabs, TimelineTable } from "./changes";
+import { CategoryChangeGrid, CategoryChangeTable, ChangeFindings, ChangePlot, ChangeTable, ProviderChangeDetail, ProviderTabs, TimelineTable } from "./changes";
+import { FixDetail } from "./fixes";
 import { ClusteredTable, FailureDetailTable, FallbackTable, LatencyDetail, MIN_SITE_PAGES, SiteTable } from "./deep";
 
 export type SourceSummary = { total: number; categories: { id: string; count: number; examples: string[] }[] };
@@ -267,6 +268,16 @@ export function BenchmarkReport({ initial, initialChanges = null, sources }: { i
   const biggestMover = changes
     ? [...changes.comparison.providers].sort((a, b) => Math.abs(b.score.delta) - Math.abs(a.score.delta))[0]?.id
     : undefined;
+  const moved = changes?.comparison.providers.some((p) => p.cause !== "flat") ?? false;
+  // A real change leads the key findings; a quiet week is mentioned last.
+  const changeFinding = changes?.findings[0] && (
+    <li key="change">
+      <span>
+        <strong>Since {shortDate(changes.baseline.day)}: {changes.findings[0].lead}</strong>{" "}
+        {changes.findings[0].detail} <a href="#changes">See what changed</a>
+      </span>
+    </li>
+  );
   const focus: ProviderId = focused ?? biggestMover ?? order[0];
   const baselineResults = baseline && filteredHistory.find((r) => r.id === baseline.id);
   const changeSince = (id: string) => {
@@ -556,6 +567,7 @@ export function BenchmarkReport({ initial, initialChanges = null, sources }: { i
                   <p className="bench-note">{sampleStatus}</p>
                 ) : view.findings.length ? (
                   <ol>
+                    {moved && changeFinding}
                     {view.findings.map((f) => (
                       <li key={f.lead}>
                         <span>
@@ -563,14 +575,7 @@ export function BenchmarkReport({ initial, initialChanges = null, sources }: { i
                         </span>
                       </li>
                     ))}
-                    {changes?.findings[0] && (
-                      <li>
-                        <span>
-                          <strong>Since {shortDate(changes.baseline.day)}: {changes.findings[0].lead}</strong>{" "}
-                          {changes.findings[0].detail} <a href="#changes">See what changed</a>
-                        </span>
-                      </li>
-                    )}
+                    {!moved && changeFinding}
                   </ol>
                 ) : (
                   <p className="bench-note">Findings appear once the selected sample has scores.</p>
@@ -699,18 +704,26 @@ export function BenchmarkReport({ initial, initialChanges = null, sources }: { i
             ) : changes ? (
               <>
                 <ChangeFindings changes={changes} />
-                <ChangeTable changes={changes} order={order} />
+                <ChartTabs
+                  label="Score change"
+                  chart={<ChangePlot changes={changes} order={order} />}
+                  table={<ChangeTable changes={changes} order={order} />}
+                />
                 <p className="bench-note">
-                  {longDate(changes.baseline.day)} to {longDate(changes.run.day)}. Changes are in percentage points with a 95%
-                  interval that treats pages from one site as a group, so it is wider than the leaderboard&apos;s. “vs. others” is the change in a provider&apos;s lead over the average of the others: if the whole sample was
+                  {longDate(changes.baseline.day)} to {longDate(changes.run.day)}, in percentage points. A solid dot is a change
+                  beyond noise; a hollow one is not. The bar is a 95% interval that treats pages from one site as a group, so it is wider than the leaderboard&apos;s. In the table, “vs. others” is the change in a provider&apos;s lead over the average of the others: if the whole sample was
                   harder, everyone falls and this stays near zero. It also shifts for everyone when one provider moves a lot.
                   {changes.comparison.skippedCategories.length > 0 &&
                     ` Categories missing from one sample are left out: ${changes.comparison.skippedCategories.map(categoryName).join(", ")}.`}
                 </p>
                 <h3 className="bench-subhead">Change by category</h3>
-                <CategoryChangeTable changes={changes} order={order} />
+                <ChartTabs
+                  label="Category change"
+                  chart={<CategoryChangeGrid changes={changes} order={order} />}
+                  table={<CategoryChangeTable changes={changes} order={order} />}
+                />
                 <p className="bench-note">
-                  In points. Colored cells changed beyond a 99% interval; the stricter bar allows for the number of cells in the table.
+                  In points. Shaded cells changed beyond a 99% interval, blue up and red down; the stricter bar allows for the number of cells.
                   Hover a cell for both rates.
                 </p>
                 <h3 className="bench-subhead">What moved each provider</h3>
@@ -730,8 +743,23 @@ export function BenchmarkReport({ initial, initialChanges = null, sources }: { i
           </Frame>
 
           <Frame
-            id="head-to-head"
+            id="fixes"
             index={4}
+            eyebrow="What to fix"
+            title="Where points are"
+            accent="lost"
+            lede="Everything one provider lost in this sample, split by site and ranked by its cost in points. Pages that another provider read are the ones that can be won back."
+          >
+            {sampleUnavailable ? samplePlaceholder : (
+              <ProviderTabs value={focus} onChange={setFocused} label="Provider to fix">
+                <FixDetail pages={selected} provider={focus} changes={changes} day={run?.day} />
+              </ProviderTabs>
+            )}
+          </Frame>
+
+          <Frame
+            id="head-to-head"
+            index={5}
             eyebrow="Head-to-head"
             title="Same pages,"
             accent="paired"
@@ -784,7 +812,7 @@ export function BenchmarkReport({ initial, initialChanges = null, sources }: { i
 
           <Frame
             id="categories"
-            index={5}
+            index={6}
             eyebrow="Categories"
             title="Results by"
             accent="category"
@@ -844,7 +872,7 @@ export function BenchmarkReport({ initial, initialChanges = null, sources }: { i
 
           <Frame
             id="latency"
-            index={6}
+            index={7}
             eyebrow="Latency"
             title="How long a"
             accent="page takes"
@@ -929,7 +957,7 @@ export function BenchmarkReport({ initial, initialChanges = null, sources }: { i
 
           <Frame
             id="quality"
-            index={7}
+            index={8}
             eyebrow="Quality"
             title="From response to"
             accent="useful page"
@@ -982,7 +1010,7 @@ export function BenchmarkReport({ initial, initialChanges = null, sources }: { i
 
           <Frame
             id="cost"
-            index={8}
+            index={9}
             eyebrow="Cost"
             title="What a"
             accent="page costs"
@@ -1030,7 +1058,7 @@ export function BenchmarkReport({ initial, initialChanges = null, sources }: { i
 
           <Frame
             id="failures"
-            index={9}
+            index={10}
             eyebrow="Failures"
             title="Why pages"
             accent="fail"
@@ -1076,7 +1104,7 @@ export function BenchmarkReport({ initial, initialChanges = null, sources }: { i
 
           <Frame
             id="sites"
-            index={10}
+            index={11}
             eyebrow="Sites"
             title="Results by"
             accent="site"
@@ -1110,7 +1138,7 @@ export function BenchmarkReport({ initial, initialChanges = null, sources }: { i
 
           <Frame
             id="history"
-            index={11}
+            index={12}
             eyebrow="History"
             title="Sample results"
             accent="over time"
@@ -1173,7 +1201,7 @@ export function BenchmarkReport({ initial, initialChanges = null, sources }: { i
 
           <Frame
             id="sources"
-            index={12}
+            index={13}
             method
             eyebrow="Sample & sources"
             title="Where the"
@@ -1237,7 +1265,7 @@ export function BenchmarkReport({ initial, initialChanges = null, sources }: { i
 
           <Frame
             id="methodology"
-            index={13}
+            index={14}
             method
             eyebrow="Methodology"
             title="How the"
@@ -1397,7 +1425,7 @@ export function BenchmarkReport({ initial, initialChanges = null, sources }: { i
 
           <Frame
             id="data"
-            index={14}
+            index={15}
             method
             eyebrow="Data & API"
             title="Check our"
@@ -1444,7 +1472,7 @@ export function BenchmarkReport({ initial, initialChanges = null, sources }: { i
             </div>
           </Frame>
 
-          <Frame id="faq" index={15} method eyebrow="FAQ" title="Common" accent="questions">
+          <Frame id="faq" index={16} method eyebrow="FAQ" title="Common" accent="questions">
             <div className="bench-faq">
               {faqItems(view).map((item) => (
                 <div key={item.q}>
@@ -1457,7 +1485,7 @@ export function BenchmarkReport({ initial, initialChanges = null, sources }: { i
 
           <Frame
             id="citation"
-            index={16}
+            index={17}
             method
             eyebrow="Citation"
             title="Cite the"

@@ -102,6 +102,7 @@ A Vercel Cron trigger runs every Friday at 00:15 UTC (`15 0 * * 5`) and starts o
 - **Cost:** published provider prices are divided by the observed success rate. Pricing dates, billing assumptions, and exclusions are visible in the report.
 - **Failures:** timeouts, provider errors, block screens, missing content, unresolved judgments, and account limits are distinguished. Failed pages are also split by whether another provider read them, with raw error codes and the sites behind them.
 - **What changed:** each sample is compared with an earlier one under the same scoring rule. Changes are called only beyond site-clustered noise, checked against the other providers, and traced to failure reasons, categories, and sites.
+- **What to fix:** every point a provider lost, split by site, with the pages another provider could read, whether the problem is new or ongoing, and the failing URLs as a CSV.
 - **Sites:** success and median latency per site show where providers differ. A site-clustered interval accounts for pages from one site passing or failing together.
 
 The [full methodology](https://github.com/context-dot-dev/trace-benchmark/blob/main/docs/methodology.md) documents the prompts, cache checks, deadlines, denominator rules, legacy samples, and limitations.
@@ -283,6 +284,10 @@ Every sample uses different pages, so the paired tests above do not apply betwee
 - **Lost sites:** a site with at least five pages in both samples is named when its success rate fell by at least 50 points to 25% or less, even if the overall score is steady. This is a threshold, not a significance test.
 
 These comparisons show where a change happened, not why. They cannot separate a provider's own change from a site's new blocking or a temporary outage.
+
+## Lost points by site
+
+“What to fix” splits everything a provider lost in one sample by site. Categories have equal weight, so each failed page costs 1 / (pages in its category × number of categories), and the costs add up to 100% minus the provider's score once its results are complete. Pending results and account-limit rejections are left out. A page counts as readable when at least one other provider read it in the same sample; that shows it was reachable, not that the same fix applies. A site is “new” when its rate fell by 50 points or more since the compared sample, and “ongoing” when at least a quarter of its pages were missed in both. Both labels need five pages in each sample.
 
 ## Latency, quality, and cost
 
