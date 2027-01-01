@@ -15,14 +15,17 @@
 //   --provider <id>    Add a focused section for one provider: its recoverable failures by site.
 //   --min-pages <n>    Smallest site to list in the site tables (default 10).
 //   --sites <n>        Rows in each site table (default 25).
+//   --compare <id>     Earlier sample to compare with: previous (default), a run id, or none.
+//   --compare-file <p> Read the earlier sample from a saved /api/benchmark response.
 //   --json             Print the computed structures as JSON instead of Markdown.
 import { readFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
 import { BUDGETS_MS, failureSignal, type ProviderId, type SiteResult } from "../src/lib/benchmark/analysis";
+import { changesReport, pickBaseline, signedPoints } from "../src/lib/benchmark/changes";
 import type { BenchmarkDataset } from "../src/lib/benchmark/combined";
 import { failureReasons, hostOf } from "../src/lib/benchmark/outcomes";
 import { providers } from "../src/lib/benchmark/types";
-import { buildView, categoryName, providerName } from "../src/lib/benchmark/view";
+import { buildView, categoryName, providerName, samplePages } from "../src/lib/benchmark/view";
 
 const { values } = parseArgs({
   options: {
@@ -33,27 +36,44 @@ const { values } = parseArgs({
     provider: { type: "string" },
     "min-pages": { type: "string", default: "10" },
     sites: { type: "string", default: "25" },
+    compare: { type: "string", default: "previous" },
+    "compare-file": { type: "string" },
     json: { type: "boolean", default: false },
   },
 });
 
-async function load(): Promise<BenchmarkDataset> {
-  if (values.file) return JSON.parse(await readFile(values.file, "utf8"));
+async function load(file = values.file, run = values.run): Promise<BenchmarkDataset> {
+  if (file) return JSON.parse(await readFile(file, "utf8"));
   const url = new URL("/api/benchmark", values.origin);
-  if (values.run) url.searchParams.set("run", values.run);
+  if (run) url.searchParams.set("run", run);
   const response = await fetch(url);
   if (!response.ok) throw new Error(`${url} answered ${response.status}`);
   return response.json();
 }
 
 const dataset = await load();
-const view = buildView(dataset, { source: "all", category: values.category!, run: values.run ?? "latest" });
+const view = buildView(dataset, { source: "all", category: values.category!, run: values.run ?? (values.file ? dataset.report.latest?.id : undefined) ?? "latest" });
 if (!view.run) throw new Error("The requested sample has no page-level data in this dataset.");
 const minPages = Number(values["min-pages"]);
 const limit = Number(values.sites);
 const ids = providers.map((p) => p.id) as ProviderId[];
 const order = [...ids].sort((a, b) => (view.rows.find((r) => r.id === b)?.rate ?? 0) - (view.rows.find((r) => r.id === a)?.rate ?? 0));
 const bigSites = view.sites.filter((s) => s.pages >= minPages);
+
+/** The comparison with an earlier sample, or null when there is none. A saved file never triggers a download. */
+async function compare() {
+  if (values.compare === "none" && !values["compare-file"]) return null;
+  if (values.file && !values["compare-file"]) return null;
+  const earlier = values["compare-file"] ? await load(values["compare-file"]) : null;
+  const wanted = earlier?.report.latest?.id ?? values.compare;
+  const baseline = pickBaseline(dataset.report.history, view.run, wanted);
+  if (wanted !== "previous" && baseline?.id !== wanted)
+    throw new Error(`${wanted} is not an earlier completed sample scored under ${view.run!.protocol}.`);
+  if (!baseline) return null;
+  const before = samplePages(earlier ?? (await load(undefined, baseline.id)), { source: "all", category: values.category! }).selected;
+  return before.length ? changesReport(view.run!, baseline, { source: "all", category: values.category! }, before, view.selected, categoryName) : null;
+}
+const changes = await compare();
 
 if (values.json) {
   console.log(
@@ -69,6 +89,7 @@ if (values.json) {
         failures: view.failureDetail,
         fallbacks: view.fallbacks,
         sites: bigSites,
+        changes,
       },
       null,
       2,
@@ -95,6 +116,43 @@ say(
   `# TRACE deep dive · ${view.run.day} · ${view.run.protocol}`,
   `${view.selected.length.toLocaleString("en-US")} pages from ${view.sites.length.toLocaleString("en-US")} sites${values.category !== "all" ? ` · ${categoryName(values.category!)}` : ""}.`,
 );
+
+if (changes) {
+  const { comparison } = changes;
+  say(`## What changed since ${changes.baseline.day}`, changes.findings.map((f) => `- **${f.lead}** ${f.detail}`).join("\n"));
+  say(
+    table(
+      ["Provider", "Before", "After", "Change", "vs. other providers", "Same sites", "Site mix", "Timeouts", "p95"],
+      comparison.providers.map((c) => [
+        providerName(c.id),
+        pct(c.score.before),
+        pct(c.score.after),
+        `${signedPoints(c.score.delta)} ${pts(c.score.ci)}`,
+        c.field ? `${signedPoints(c.field.delta)} ${pts(c.field.ci)}` : "—",
+        signedPoints(c.sameSites),
+        signedPoints(c.mix),
+        `${pct(c.timeouts.before)} → ${pct(c.timeouts.after)}`,
+        `${sec(c.latency.before.p95)} → ${sec(c.latency.after.p95)}`,
+      ]),
+    ),
+  );
+  for (const c of comparison.providers.filter((x) => !values.provider || x.id === values.provider)) {
+    if (!c.sites.length) continue;
+    say(
+      `### ${providerName(c.id)}: sites that moved the score most`,
+      table(
+        ["Site", "Read before", "Read now", "Effect on score", "Main failure now"],
+        c.sites.slice(0, 10).map((s) => [
+          s.host,
+          `${s.beforeRead}/${s.beforePages}`,
+          `${s.afterRead}/${s.afterPages}`,
+          `${s.impact > 0 ? "+" : "−"}${Math.abs(s.impact * 100).toFixed(2)} pts`,
+          s.reason ? reasonName(s.reason) : "none",
+        ]),
+      ),
+    );
+  }
+}
 
 say("## Scores and site-clustered uncertainty");
 say(

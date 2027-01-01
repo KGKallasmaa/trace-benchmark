@@ -16,6 +16,7 @@ import { benchmarkCategories, type BenchmarkDataset } from "@/lib/benchmark/comb
 import { buildView, categoryName, faqItems, providerName } from "@/lib/benchmark/view";
 import { benchmarkQueryParsers } from "@/lib/benchmark/query";
 import { firstSampleDay } from "@/lib/benchmark/history";
+import { baselines, pickBaseline, signedPoints, timeline, type ChangesReport } from "@/lib/benchmark/changes";
 import { prices, pairBetween, type ProviderId } from "@/lib/benchmark/analysis";
 import { DEADLINE_MS } from "@/lib/benchmark/outcomes";
 import { providers } from "@/lib/benchmark/types";
@@ -36,6 +37,8 @@ import {
 } from "./charts";
 import { Trend, historyResult, scoringLabel } from "./history";
 import { dailyExamples } from "./sources";
+import { CategoryChangeGrid, CategoryChangeTable, ChangeFindings, ChangePlot, ChangeTable, ProviderChangeDetail, ProviderTabs, TimelineTable } from "./changes";
+import { FixDetail } from "./fixes";
 import { ClusteredTable, FailureDetailTable, FallbackTable, LatencyDetail, MIN_SITE_PAGES, SiteTable } from "./deep";
 
 export type SourceSummary = { total: number; categories: { id: string; count: number; examples: string[] }[] };
@@ -141,16 +144,49 @@ function Notes({ items }: { items: { title: string; body: ReactNode }[] }) {
   );
 }
 
-export function BenchmarkReport({ initial, sources }: { initial: BenchmarkDataset; sources: SourceSummary }) {
+/** Loads the comparison for the current selection; a result for another selection is never shown. */
+function useChanges(
+  initial: ChangesReport | null,
+  { run, baseline, source, category, version }: { run?: string; baseline?: string; source: string; category: string; version: unknown },
+) {
+  const key = [run, baseline, source, category].join("|");
+  const [changes, setChanges] = useState(initial);
+  const [failedKey, setFailedKey] = useState<string | null>(null);
+  const loadedKey = changes && [changes.run.id, changes.baseline.id, changes.filters.source, changes.filters.category].join("|");
+  const skipInitial = version === 0 && loadedKey === key;
+  useEffect(() => {
+    if (!run || !baseline || skipInitial) return;
+    const controller = new AbortController();
+    fetch(`/api/changes?${new URLSearchParams({ run, compare: baseline, source, category })}`, { signal: controller.signal })
+      .then((response) => {
+        if (!response.ok) throw new Error("Comparison unavailable");
+        return response.json() as Promise<{ changes: ChangesReport | null }>;
+      })
+      .then((next) => {
+        if (controller.signal.aborted) return;
+        if (next.changes) setChanges(next.changes);
+        setFailedKey(next.changes ? null : key);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setFailedKey(key);
+      });
+    return () => controller.abort();
+  }, [run, baseline, source, category, version, key, skipInitial]);
+  return { changes: loadedKey === key ? changes : null, failed: failedKey === key };
+}
+
+export function BenchmarkReport({ initial, initialChanges = null, sources }: { initial: BenchmarkDataset; initialChanges?: ChangesReport | null; sources: SourceSummary }) {
   const [dataset, setDataset] = useState(initial);
-  const [{ source, category, run: selection }, setFilters] = useQueryStates(benchmarkQueryParsers, {
+  const [{ source, category, run: selection, compare, provider: focused }, setFilters] = useQueryStates(benchmarkQueryParsers, {
     history: "push",
     shallow: true,
     scroll: false,
   });
   const setSource = (value: string) => void setFilters({ source: benchmarkQueryParsers.source.parse(value) ?? "all" });
   const setCategory = (value: string) => void setFilters({ category: benchmarkQueryParsers.category.parse(value) ?? "all" });
-  const setSelection = (value: string) => void setFilters({ run: value });
+  const setSelection = (value: string) => void setFilters({ run: value, compare: null });
+  const setCompare = (value: string) => void setFilters({ compare: value });
+  const setFocused = (provider: ProviderId) => void setFilters({ provider });
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [copyStatus, setCopyStatus] = useState("");
@@ -202,6 +238,15 @@ export function BenchmarkReport({ initial, sources }: { initial: BenchmarkDatase
 
   const view = useMemo(() => buildView(dataset, { source, category, run: selection }), [dataset, source, category, selection]);
   const { run, requestedRun, visibleHistory, filteredHistory, hasFilters, retainedDaily } = view;
+  const baselineOptions = baselines(visibleHistory, requestedRun);
+  const baseline = pickBaseline(visibleHistory, requestedRun, compare);
+  const { changes, failed: changesFailed } = useChanges(initialChanges, {
+    run: run?.id,
+    baseline: baseline?.id,
+    source,
+    category,
+    version: dataset === initial ? 0 : dataset,
+  });
   // A different sample is selected but its records have not arrived: never show its scores as zero.
   const sampleUnavailable = Boolean(requestedRun && !run);
   const sampleLoading = sampleUnavailable && (loading || !error);
@@ -220,6 +265,25 @@ export function BenchmarkReport({ initial, sources }: { initial: BenchmarkDatase
     .map((p) => p.id)
     .sort((a, b) => (rows.find((r) => r.id === b)?.rate ?? -1) - (rows.find((r) => r.id === a)?.rate ?? -1)) as ProviderId[];
   const pending = rows.reduce((sum, r) => sum + r.pending, 0);
+  const biggestMover = changes
+    ? [...changes.comparison.providers].sort((a, b) => Math.abs(b.score.delta) - Math.abs(a.score.delta))[0]?.id
+    : undefined;
+  const moved = changes?.comparison.providers.some((p) => p.cause !== "flat") ?? false;
+  // A real change leads the key findings; a quiet week is mentioned last.
+  const changeFinding = changes?.findings[0] && (
+    <li key="change">
+      <span>
+        <strong>Since {shortDate(changes.baseline.day)}: {changes.findings[0].lead}</strong>{" "}
+        {changes.findings[0].detail} <a href="#changes">See what changed</a>
+      </span>
+    </li>
+  );
+  const focus: ProviderId = focused ?? biggestMover ?? order[0];
+  const baselineResults = baseline && filteredHistory.find((r) => r.id === baseline.id);
+  const changeSince = (id: string) => {
+    const now = rows.find((r) => r.id === id)?.rate, before = baselineResults?.providers.find((p) => p.id === id)?.rate;
+    return pending === 0 && now != null && before != null ? signedPoints(now - before) : "—";
+  };
   const unknown = rows.reduce((sum, r) => sum + r.unknown, 0);
   const excluded = rows.reduce((sum, r) => sum + (r.excluded ?? 0), 0);
   const timedPages = lat.some((l) => l.n > 0);
@@ -302,6 +366,7 @@ export function BenchmarkReport({ initial, sources }: { initial: BenchmarkDatase
             clustered,
             quality: { funnel, signals: quality },
             cost: costs,
+            changes,
             pages: selected,
           },
           null,
@@ -401,7 +466,7 @@ export function BenchmarkReport({ initial, sources }: { initial: BenchmarkDatase
     <Table
       className="bench-pairs-table"
       label={accessOnly ? "Page access results" : "Useful content results"}
-      headers={["Provider", "Place", accessOnly ? "Accessed" : "Useful", accessOnly ? "Not accessed" : "Not useful", "Unresolved", "Excluded", "Pending", "Score", "95% CI"]}
+      headers={["Provider", "Place", accessOnly ? "Accessed" : "Useful", accessOnly ? "Not accessed" : "Not useful", "Unresolved", "Excluded", "Pending", "Score", "95% CI", baseline ? `Since ${shortDate(baseline.day)}` : "Change"]}
       rows={order.map((id) => {
         const r = rows.find((x) => x.id === id)!;
         const rank = ranks.get(id);
@@ -417,6 +482,7 @@ export function BenchmarkReport({ initial, sources }: { initial: BenchmarkDatase
             integer(r.pending),
             percent(r.rate),
             points(r.ci) || "—",
+            changeSince(id),
           ],
         };
       })}
@@ -501,6 +567,7 @@ export function BenchmarkReport({ initial, sources }: { initial: BenchmarkDatase
                   <p className="bench-note">{sampleStatus}</p>
                 ) : view.findings.length ? (
                   <ol>
+                    {moved && changeFinding}
                     {view.findings.map((f) => (
                       <li key={f.lead}>
                         <span>
@@ -508,6 +575,7 @@ export function BenchmarkReport({ initial, sources }: { initial: BenchmarkDatase
                         </span>
                       </li>
                     ))}
+                    {!moved && changeFinding}
                   </ol>
                 ) : (
                   <p className="bench-note">Findings appear once the selected sample has scores.</p>
@@ -607,8 +675,91 @@ export function BenchmarkReport({ initial, sources }: { initial: BenchmarkDatase
           </Frame>
 
           <Frame
-            id="head-to-head"
+            id="changes"
             index={3}
+            eyebrow="What changed"
+            title="Since the"
+            accent={compare === "previous" || !baseline ? "last sample" : `${shortDate(baseline.day)} sample`}
+            lede="Each sample uses new pages, so scores move a little every time. A change is called only when it is larger than a new set of pages would produce, and it is checked against how the other providers did on the same pages."
+          >
+            <div className="bench-toolbar">
+              {baseline ? (
+                <div className="bench-filters">
+                  <span className="bench-sample-line" aria-hidden="true">Compared with</span>
+                  <Select
+                    value={baseline.id}
+                    onValueChange={setCompare}
+                    label="Compare with sample"
+                    appearance="ghost"
+                    options={baselineOptions.map((r, i) => ({ value: r.id, label: r.day, description: i === 0 ? "Previous sample" : undefined }))}
+                  />
+                </div>
+              ) : null}
+              {chips}
+            </div>
+            {sampleUnavailable ? (
+              samplePlaceholder
+            ) : !baseline ? (
+              <p className="bench-notice">No earlier completed sample uses the same scoring rule, so there is nothing to compare with.</p>
+            ) : changes ? (
+              <>
+                <ChangeFindings changes={changes} />
+                <ChartTabs
+                  label="Score change"
+                  chart={<ChangePlot changes={changes} order={order} />}
+                  table={<ChangeTable changes={changes} order={order} />}
+                />
+                <p className="bench-note">
+                  {longDate(changes.baseline.day)} to {longDate(changes.run.day)}, in percentage points. A solid dot is a change
+                  beyond noise; a hollow one is not. The bar is a 95% interval that treats pages from one site as a group, so it is wider than the leaderboard&apos;s. In the table, “vs. others” is the change in a provider&apos;s lead over the average of the others: if the whole sample was
+                  harder, everyone falls and this stays near zero. It also shifts for everyone when one provider moves a lot.
+                  {changes.comparison.skippedCategories.length > 0 &&
+                    ` Categories missing from one sample are left out: ${changes.comparison.skippedCategories.map(categoryName).join(", ")}.`}
+                </p>
+                <h3 className="bench-subhead">Change by category</h3>
+                <ChartTabs
+                  label="Category change"
+                  chart={<CategoryChangeGrid changes={changes} order={order} />}
+                  table={<CategoryChangeTable changes={changes} order={order} />}
+                />
+                <p className="bench-note">
+                  In points. Shaded cells changed beyond a 99% interval, blue up and red down; the stricter bar allows for the number of cells.
+                  Hover a cell for both rates.
+                </p>
+                <h3 className="bench-subhead">What moved each provider</h3>
+                <ProviderTabs value={focus} onChange={setFocused} label="Provider for change detail">
+                  <ProviderChangeDetail changes={changes} provider={focus} />
+                </ProviderTabs>
+                <p className="bench-note">
+                  {integer(changes.comparison.sharedSites)} sites appear in both samples. Sites are listed by their effect on the
+                  score and need at least five pages in each sample.
+                </p>
+              </>
+            ) : (
+              <div className="flex min-h-64 items-center justify-center text-muted" role="status">
+                {changesFailed ? "This comparison is unavailable. Page records for the earlier sample may have expired, or no pages match these filters." : "Comparing samples…"}
+              </div>
+            )}
+          </Frame>
+
+          <Frame
+            id="fixes"
+            index={4}
+            eyebrow="What to fix"
+            title="Where points are"
+            accent="lost"
+            lede="Everything one provider lost in this sample, split by site and ranked by its cost in points. Pages that another provider read are the ones that can be won back."
+          >
+            {sampleUnavailable ? samplePlaceholder : (
+              <ProviderTabs value={focus} onChange={setFocused} label="Provider to fix">
+                <FixDetail pages={selected} provider={focus} changes={changes} day={run?.day} />
+              </ProviderTabs>
+            )}
+          </Frame>
+
+          <Frame
+            id="head-to-head"
+            index={5}
             eyebrow="Head-to-head"
             title="Same pages,"
             accent="paired"
@@ -661,7 +812,7 @@ export function BenchmarkReport({ initial, sources }: { initial: BenchmarkDatase
 
           <Frame
             id="categories"
-            index={4}
+            index={6}
             eyebrow="Categories"
             title="Results by"
             accent="category"
@@ -721,7 +872,7 @@ export function BenchmarkReport({ initial, sources }: { initial: BenchmarkDatase
 
           <Frame
             id="latency"
-            index={5}
+            index={7}
             eyebrow="Latency"
             title="How long a"
             accent="page takes"
@@ -806,7 +957,7 @@ export function BenchmarkReport({ initial, sources }: { initial: BenchmarkDatase
 
           <Frame
             id="quality"
-            index={6}
+            index={8}
             eyebrow="Quality"
             title="From response to"
             accent="useful page"
@@ -859,7 +1010,7 @@ export function BenchmarkReport({ initial, sources }: { initial: BenchmarkDatase
 
           <Frame
             id="cost"
-            index={7}
+            index={9}
             eyebrow="Cost"
             title="What a"
             accent="page costs"
@@ -907,7 +1058,7 @@ export function BenchmarkReport({ initial, sources }: { initial: BenchmarkDatase
 
           <Frame
             id="failures"
-            index={8}
+            index={10}
             eyebrow="Failures"
             title="Why pages"
             accent="fail"
@@ -953,7 +1104,7 @@ export function BenchmarkReport({ initial, sources }: { initial: BenchmarkDatase
 
           <Frame
             id="sites"
-            index={9}
+            index={11}
             eyebrow="Sites"
             title="Results by"
             accent="site"
@@ -987,7 +1138,7 @@ export function BenchmarkReport({ initial, sources }: { initial: BenchmarkDatase
 
           <Frame
             id="history"
-            index={10}
+            index={12}
             eyebrow="History"
             title="Sample results"
             accent="over time"
@@ -1025,6 +1176,14 @@ export function BenchmarkReport({ initial, sources }: { initial: BenchmarkDatase
                 />
               }
             />
+            <h3 className="bench-subhead">One provider, sample by sample</h3>
+            <ProviderTabs value={focus} onChange={setFocused} label="Provider for sample history">
+              <TimelineTable points={timeline(filteredHistory, focus, requestedRun?.protocol ?? "")} provider={focus} />
+            </ProviderTabs>
+            <p className="bench-note">
+              Up to eight of the latest samples scored under the same rule as the selected one. Small figures are the change in points from
+              the sample before, without a significance test; see What changed for that.
+            </p>
             <Notes
               items={[
                 {
@@ -1042,7 +1201,7 @@ export function BenchmarkReport({ initial, sources }: { initial: BenchmarkDatase
 
           <Frame
             id="sources"
-            index={11}
+            index={13}
             method
             eyebrow="Sample & sources"
             title="Where the"
@@ -1106,7 +1265,7 @@ export function BenchmarkReport({ initial, sources }: { initial: BenchmarkDatase
 
           <Frame
             id="methodology"
-            index={12}
+            index={14}
             method
             eyebrow="Methodology"
             title="How the"
@@ -1266,7 +1425,7 @@ export function BenchmarkReport({ initial, sources }: { initial: BenchmarkDatase
 
           <Frame
             id="data"
-            index={13}
+            index={15}
             method
             eyebrow="Data & API"
             title="Check our"
@@ -1313,7 +1472,7 @@ export function BenchmarkReport({ initial, sources }: { initial: BenchmarkDatase
             </div>
           </Frame>
 
-          <Frame id="faq" index={14} method eyebrow="FAQ" title="Common" accent="questions">
+          <Frame id="faq" index={16} method eyebrow="FAQ" title="Common" accent="questions">
             <div className="bench-faq">
               {faqItems(view).map((item) => (
                 <div key={item.q}>
@@ -1326,7 +1485,7 @@ export function BenchmarkReport({ initial, sources }: { initial: BenchmarkDatase
 
           <Frame
             id="citation"
-            index={15}
+            index={17}
             method
             eyebrow="Citation"
             title="Cite the"
