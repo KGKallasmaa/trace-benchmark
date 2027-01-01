@@ -2933,6 +2933,13 @@ body:has(.bench-page)::after {
   .bench-frame .bench-pairs-table td:last-child {
     grid-column: auto;
   }
+  /* Labels too long for two pairs per line get a line each. */
+  .bench-frame .bench-long-labels tr {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .bench-frame .bench-long-labels td::before {
+    white-space: normal;
+  }
   .bench-frame .bench-category-table td:last-child {
     grid-column: 2;
     grid-row: 1;
@@ -2963,6 +2970,18 @@ body:has(.bench-page)::after {
   }
   .bench-frame .bench-text-table td:last-child::before {
     display: none;
+  }
+}
+
+/* Narrowest phones: no room for two pairs per line or a label beside a list. */
+@media (max-width: 360px) {
+  .bench-frame .bench-pairs-table tr {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .bench-frame .bench-failure-signals td {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--ds-space-1);
   }
 }
 

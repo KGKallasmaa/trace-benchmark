@@ -102,7 +102,7 @@ export function SiteTable({ sites, order }: { sites: SiteResult[]; order: Provid
 export function ClusteredTable({ rows, order }: { rows: Clustered[]; order: ProviderId[] }) {
   return (
     <Table
-      className="bench-pairs-table"
+      className="bench-pairs-table bench-long-labels"
       label="Scores with site-clustered uncertainty"
       headers={["Provider", "Per-page 95% CI", "Site-clustered 95% CI", "Every site counted equally"]}
       rows={order.map((id) => {
@@ -119,7 +119,7 @@ export function FailureDetailTable({ rows, order }: { rows: FailureDetail[]; ord
   return (
     <>
       <Table
-        className="bench-pairs-table"
+        className="bench-pairs-table bench-long-labels"
         label="Failure detail"
         headers={["Provider", "Failed", "Others read it", "Only one to miss", "Nobody read it", "Time to fail"]}
         rows={order.map((id) => {
@@ -172,7 +172,7 @@ export function FailureDetailTable({ rows, order }: { rows: FailureDetail[]; ord
 export function FallbackTable({ pairs }: { pairs: Fallback[] }) {
   return (
     <Table
-      className="bench-pairs-table"
+      className="bench-pairs-table bench-long-labels"
       label="Two-provider fallbacks"
       headers={["Pair", "Either provider", "First alone", "Second alone", "Gain over the better one"]}
       rows={pairs.map((f) => ({
